@@ -1,0 +1,157 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ========================================
+// MODELO MULTI-TENANT
+// ========================================
+
+model Empresa {
+  id              Int      @id @default(autoincrement())
+  nome            String
+  cnpj            String   @unique
+  email           String
+  telefone        String
+  baseEndereco    String
+  baseLatLng      String?  // "lat,lng" para cálculos
+  ativa           Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relacionamentos
+  usuarios        User[]
+  retornos        RetornoPlanejado[]
+  reservasSolicitadas ReservaRetorno[] @relation("EmpresaSolicitante")
+  
+  @@map("empresas")
+}
+
+model CategoriaGuincho {
+  id        Int      @id @default(autoincrement())
+  nome      String   // "leve", "pesado", "plataforma", "munck"
+  valorKm   Float    // valor por quilômetro
+  ativa     Boolean  @default(true)
+  createdAt DateTime @default(now())
+  
+  // Relacionamentos
+  retornos  RetornoPlanejado[]
+  
+  @@map("categorias_guincho")
+}
+
+model User {
+  id        Int     @id @default(autoincrement())
+  email     String  @unique
+  password  String
+  nome      String
+  role      String  // "SUPER_ADMIN", "ADMIN_EMPRESA", "OPERADOR"
+  empresaId Int?    // Multi-tenant: NULL para SUPER_ADMIN
+  ativo     Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relacionamentos multi-tenant
+  empresa   Empresa? @relation(fields: [empresaId], references: [id])
+  
+  // Relacionamentos do modelo antigo (histórico)
+  rides     Ride[]  @relation("UserRides")
+  drives    Ride[]  @relation("DriverRides")
+  
+  @@map("users")
+}
+
+// ========================================
+// NOVO CORE: RETORNOS PLANEJADOS
+// ========================================
+
+model RetornoPlanejado {
+  id                Int      @id @default(autoincrement())
+  empresaId         Int      // Multi-tenant
+  categoriaId       Int
+  
+  // Informações da rota
+  origem            String   // cidade/endereço
+  destino           String   // cidade/endereço
+  origemLatLng      String?  // "lat,lng"
+  destinoLatLng     String?  // "lat,lng"
+  distanciaKm       Float?   // distância total da rota
+  
+  // Planejamento
+  dataHoraSaida     DateTime
+  vagasDisponiveis  Int      @default(1)
+  vagasOcupadas     Int      @default(0)
+  
+  // Financeiro
+  valorKm           Float    // valor por km (herdado da categoria)
+  valorEstimado     Float?   // distanciaKm * valorKm
+  
+  // Controle
+  status            String   @default("ativo") // "ativo", "publicado", "em_andamento", "finalizado", "cancelado"
+  publicadoWhatsApp Boolean  @default(false)
+  observacoes       String?
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relacionamentos
+  empresa           Empresa @relation(fields: [empresaId], references: [id])
+  categoria         CategoriaGuincho @relation(fields: [categoriaId], references: [id])
+  reservas          ReservaRetorno[]
+  
+  @@map("retornos_planejados")
+}
+
+model ReservaRetorno {
+  id                    Int      @id @default(autoincrement())
+  retornoId             Int
+  empresaSolicitanteId  Int      // Empresa que está reservando a vaga
+  
+  // Informações do trecho específico
+  origemCliente         String?  // onde pegar o cliente/carga
+  destinoCliente        String?  // onde entregar
+  origemClienteLatLng   String?  // "lat,lng"
+  destinoClienteLatLng  String?  // "lat,lng"
+  distanciaTrechoKm     Float?   // km do trecho específico
+  
+  // Financeiro do trecho
+  valorKmTrecho         Float?   // valor/km para este trecho
+  valorEstimadoTrecho   Float?   // distanciaTrechoKm * valorKmTrecho
+  
+  // Controle
+  status                String   @default("solicitado") // "solicitado", "confirmado", "cancelado"
+  observacoes           String?
+  
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  // Relacionamentos
+  retorno               RetornoPlanejado @relation(fields: [retornoId], references: [id], onDelete: Cascade)
+  empresaSolicitante    Empresa @relation("EmpresaSolicitante", fields: [empresaSolicitanteId], references: [id])
+  
+  @@map("reservas_retorno")
+}
+
+// ========================================
+// MODELO ANTIGO (MANTER PARA HISTÓRICO)
+// ========================================
+
+model Ride {
+  id        Int     @id @default(autoincrement())
+  clientId  Int
+  driverId  Int?
+  status    String  // solicitado | aceito | andamento | concluído | cancelado
+  origem    String?
+  destino   String?
+  valor     Float?
+  createdAt DateTime @default(now())
+
+  client   User @relation("UserRides", fields: [clientId], references: [id])
+  driver   User? @relation("DriverRides", fields: [driverId], references: [id])
+  
+  @@map("rides_historico")
+}
